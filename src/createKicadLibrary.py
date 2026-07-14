@@ -2,8 +2,10 @@ from Appconfig import Appconfig
 import re
 import os
 import xml.etree.cElementTree as ET
-from PyQt5 import QtWidgets
-
+from PyQt6 import QtWidgets
+from kicad_symlib import (
+    _balanced_end, _read_parts, _write_lib,
+    generated_symlib_path, ensure_lib_registered)
 
 class AutoSchematic(QtWidgets.QWidget):
 
@@ -14,14 +16,14 @@ class AutoSchematic(QtWidgets.QWidget):
         self.template = Appconfig.kicad_sym_template.copy()
         self.xml_loc = Appconfig.xml_loc
         self.lib_loc = Appconfig.lib_loc
+        # eSim_Nghdl now lives in ~/.esim/kicad_symbols (see kicad_symlib);
+        # the old Windows install path is passed as a legacy migration probe.
+        legacy = []
         if os.name == 'nt':
-            eSim_src = Appconfig.src_home
-            inst_dir = eSim_src.replace('\\eSim', '')
-            self.kicad_nghdl_sym = \
-                inst_dir + '/KiCad/share/kicad/symbols/eSim_Nghdl.kicad_sym'
-        else:
-            self.kicad_nghdl_sym = \
-                '/usr/share/kicad/symbols/eSim_Nghdl.kicad_sym'
+            inst_dir = Appconfig.src_home.replace('\\eSim', '')
+            legacy.append(inst_dir + '/KiCad/share/kicad/symbols')
+        self.kicad_nghdl_sym = generated_symlib_path(
+            "eSim_Nghdl", legacy_dirs=legacy)
         self.parser = Appconfig.parser_nghdl
 
     def createKicadSymbol(self):
@@ -41,9 +43,9 @@ class AutoSchematic(QtWidgets.QWidget):
                 ''' already exist. Do you want to overwrite it?</b><br/>
                 If yes press ok, else cancel it and ''' +
                 '''change the name of your vhdl file.''',
-                QtWidgets.QMessageBox.Ok, QtWidgets.QMessageBox.Cancel
+                QtWidgets.QMessageBox.StandardButton.Ok | QtWidgets.QMessageBox.StandardButton.Cancel
             )
-            if ret == QtWidgets.QMessageBox.Ok:
+            if ret == QtWidgets.QMessageBox.StandardButton.Ok:
                 print("Overwriting existing libraries")
                 self.getPortInformation()
                 self.createXML()
@@ -58,7 +60,7 @@ class AutoSchematic(QtWidgets.QWidget):
                 self.parent, "Error", '''<b>A standard library already ''' +
                 '''exists with this name.</b><br/><b>Please change the ''' +
                 '''name of your vhdl file and upload it again.</b>''',
-                QtWidgets.QMessageBox.Ok
+                QtWidgets.QMessageBox.StandardButton.Ok
             )
 
             # quit()
@@ -120,157 +122,304 @@ class AutoSchematic(QtWidgets.QWidget):
     def char_sum(self, ls):
         return sum([int(x) for x in ls])
 
+    # def removeOldLibrary(self):
+    #     '''
+    #         removing the old library
+    #     '''
+    #     cwd = os.getcwd()
+    #     os.chdir(self.lib_loc)
+    #     print("Changing directory to ", self.lib_loc)
+    #     sym_file = open(self.kicad_nghdl_sym)
+    #     lines = sym_file.readlines()
+    #     lines = lines[0:-2]
+    #     sym_file.close()
+
+    #     output = []
+    #     line_reading_flag = False
+
+    #     for line in lines:
+    #         if line.startswith("(symbol"):      # Eeschema template start
+    #             if line.split()[1] == f"\"{self.modelname}\"":
+    #                 line_reading_flag = True
+    #         if not line_reading_flag:
+    #             output.append(line)
+    #         if line.startswith("))"):           # Eeschema template end
+    #             line_reading_flag = False
+
+    #     sym_file = open(self.kicad_nghdl_sym, 'w')
+    #     for line in output:
+    #         sym_file.write(line)
+    #     sym_file.close()
+    #     os.chdir(cwd)
+    #     print("Leaving directory, ", self.lib_loc)
+
     def removeOldLibrary(self):
-        '''
-            removing the old library
-        '''
-        cwd = os.getcwd()
-        os.chdir(self.lib_loc)
-        print("Changing directory to ", self.lib_loc)
-        sym_file = open(self.kicad_nghdl_sym)
-        lines = sym_file.readlines()
-        lines = lines[0:-2]
-        sym_file.close()
+        """
+        Remove this model's KiCad symbol block from eSim_Nghdl.kicad_sym.
 
-        output = []
-        line_reading_flag = False
+        Parse-based (kicad_symlib): the file is read into balanced top-level
+        part blocks keyed by *exact* model name, this model's block is dropped,
+        and a valid file is re-serialized atomically. This replaces the old
+        line-by-line paren scanner, which (a) matched on
+        ``startswith(modelname + "_")`` and so wiped UNRELATED models whose name
+        merely began with this one (``and2`` killing ``and2_gate``), (b) counted
+        parens that appear inside quoted pin-name/property strings, and (c) wrote
+        the shared file non-atomically, so a crash mid-write corrupted it.
+        Sub-units (``name_0_1`` / ``name_1_1``) are nested inside the parent
+        block and so are removed with it -- no separate prefix match needed.
+        Idempotent: a no-op when the model (or the file) is absent.
+        """
+        parts = _read_parts(self.kicad_nghdl_sym)
+        parts.pop(self.modelname, None)
+        _write_lib(self.kicad_nghdl_sym, parts)
 
-        for line in lines:
-            if line.startswith("(symbol"):      # Eeschema template start
-                if line.split()[1] == f"\"{self.modelname}\"":
-                    line_reading_flag = True
-            if not line_reading_flag:
-                output.append(line)
-            if line.startswith("))"):           # Eeschema template end
-                line_reading_flag = False
+    # def createSym(self):
+    #     self.dist_port = 2.54         # Distance between two ports (mil)
+    #     self.inc_size = 2.54          # Increment size of a block (mil)
+    #     cwd = os.getcwd()
+    #     os.chdir(self.lib_loc)
+    #     print("Changing directory to ", self.lib_loc)
 
-        sym_file = open(self.kicad_nghdl_sym, 'w')
-        for line in output:
-            sym_file.write(line)
-        sym_file.close()
-        os.chdir(cwd)
-        print("Leaving directory, ", self.lib_loc)
+    #     # Removing ")" from "eSim_Nghdl.kicad_sym"
+    #     file = open(self.kicad_nghdl_sym, "r")
+    #     content_file = file.read()
+    #     new_content_file = content_file[:-2]
+    #     file.close()
+    #     file = open(self.kicad_nghdl_sym, "w")
+    #     file.write(new_content_file)
+    #     file.close()
+
+    #     # Appending new schematic block
+    #     sym_file = open(self.kicad_nghdl_sym, "a")
+    #     line1 = self.template["start_def"]
+    #     line1 = line1.split()
+    #     line1 = [w.replace('comp_name', self.modelname) for w in line1]
+    #     self.template["start_def"] = ' '.join(line1)
+
+    #     if os.stat(self.kicad_nghdl_sym).st_size == 0:
+    #         sym_file.write(
+    #             "(kicad_symbol_lib (version 20211014) " +
+    #             "(generator kicad_symbol_editor)" + "\n\n"
+    #         )  # Eeschema starter code
+
+    #     sym_file.write(
+    #         self.template["start_def"] + "\n" + self.template["U_field"] + "\n"
+    #     )
+
+    #     line3 = self.template["comp_name_field"]
+    #     line3 = line3.split()
+    #     line3 = [w.replace('comp_name', self.modelname) for w in line3]
+    #     self.template["comp_name_field"] = ' '.join(line3)
+
+    #     sym_file.write(self.template["comp_name_field"] + "\n")
+
+    #     line4 = self.template["blank_field"]
+    #     line4_1 = line4[0]
+    #     line4_2 = line4[1]
+    #     line4_1 = line4_1.split()
+    #     line4_1 = [w.replace('blank_quotes', '""') for w in line4_1]
+    #     line4_2 = line4_2.split()
+    #     line4_2 = [w.replace('blank_quotes', '""') for w in line4_2]
+    #     line4[0] = ' '.join(line4_1)
+    #     line4[1] = ' '.join(line4_2)
+    #     self.template["blank_qoutes"] = line4
+
+    #     sym_file.write(line4[0] + "\n" + line4[1] + "\n")
+
+    #     draw_pos = self.template["draw_pos"]
+    #     draw_pos = draw_pos.split()
+
+    #     draw_pos = \
+    #         [w.replace('comp_name', f"{self.modelname}_0_1") for w in draw_pos]
+    #     draw_pos[8] = str(
+    #         float(draw_pos[8]) + float(self.findBlockSize() * self.inc_size)
+    #     )
+    #     draw_pos_rec = draw_pos[8]
+
+    #     self.template["draw_pos"] = ' '.join(draw_pos)
+
+    #     sym_file.write(
+    #         self.template["draw_pos"] + "\n" + self.template["start_draw"] +
+    #         " \"" + f"{self.modelname}_1_1\"" + "\n"
+    #     )
+
+    #     input_port = self.template["input_port"]
+    #     input_port = input_port.split()
+    #     output_port = self.template["output_port"]
+    #     output_port = output_port.split()
+    #     inputs = self.portInfo[0: self.input_length]
+    #     outputs = self.portInfo[self.input_length:]
+
+    #     inputs = self.char_sum(inputs)
+    #     outputs = self.char_sum(outputs)
+
+    #     total = inputs + outputs
+
+    #     port_list = []
+
+    #     # Set input & output port
+    #     input_port[4] = draw_pos_rec
+    #     output_port[4] = draw_pos_rec
+
+    #     for i in range(total):
+    #         if (i < inputs):
+    #             input_port[9] = f"\"in{str(i + 1)}\""
+    #             input_port[13] = f"\"{str(i + 1)}\""
+    #             input_port[4] = \
+    #                 str(float(input_port[4]) - float(self.dist_port))
+    #             input_list = ' '.join(input_port)
+    #             port_list.append(input_list)
+
+    #         else:
+    #             output_port[9] = f"\"out{str(i - inputs + 1)}\""
+    #             output_port[13] = f"\"{str(i + 1)}\""
+    #             output_port[4] = \
+    #                 str(float(output_port[4]) - float(self.dist_port))
+    #             output_list = ' '.join(output_port)
+    #             port_list.append(output_list)
+
+    #     for ports in port_list:
+    #         sym_file.write(ports + "\n")
+    #     sym_file.write(
+    #         self.template["end_draw"] + "\n\n" + ")"
+    #     )
+    #     sym_file.close()
+    #     os.chdir(cwd)
+
+    #     print('Leaving directory, ', self.lib_loc)
+    #     QtWidgets.QMessageBox.information(
+    #         self.parent, "Symbol Added",
+    #         '''Symbol details for this model is added to the \'''' +
+    #         '''<b>eSim_Nghdl.kicad_sym</b>\' in the KiCad shared directory.''',
+    #         QtWidgets.QMessageBox.Ok
+    #     )
 
     def createSym(self):
-        self.dist_port = 2.54         # Distance between two ports (mil)
-        self.inc_size = 2.54          # Increment size of a block (mil)
-        cwd = os.getcwd()
-        os.chdir(self.lib_loc)
-        print("Changing directory to ", self.lib_loc)
+        '''
+            creating the symbol
+            (pins snapped to KiCad grid)
+        '''
+        # Rounding quantum for every coordinate written below. It must be the
+        # KiCad placement grid itself (100 mil = 2.54 mm): a smaller quantum
+        # (it used to be 0.635 = 25 mil) lets pins settle on half-grid points
+        # such as y=80.645, which no schematic grid ever hits, so wires cannot
+        # be attached to them.
+        self.grid = 2.54
+        self.dist_port = self.grid          # Distance between two ports # 100 mil (= 2.54 mm)
+        self.inc_size = self.dist_port      # Increment size of a block
 
-        # Removing ")" from "eSim_Nghdl.kicad_sym"
-        file = open(self.kicad_nghdl_sym, "r")
-        content_file = file.read()
-        new_content_file = content_file[:-2]
-        file.close()
-        file = open(self.kicad_nghdl_sym, "w")
-        file.write(new_content_file)
-        file.close()
+        def snap(val):
+            snapped = round(float(val) / self.grid) * self.grid
+            return f"{snapped:.3f}"
 
-        # Appending new schematic block
-        sym_file = open(self.kicad_nghdl_sym, "a")
-        line1 = self.template["start_def"]
-        line1 = line1.split()
-        line1 = [w.replace('comp_name', self.modelname) for w in line1]
-        self.template["start_def"] = ' '.join(line1)
+        # -------------------------------
+        # 3. Build symbol definition
+        # -------------------------------
+        tmpl = dict(self.template)  # copy template safely
 
-        if os.stat(self.kicad_nghdl_sym).st_size == 0:
-            sym_file.write(
-                "(kicad_symbol_lib (version 20211014) " +
-                "(generator kicad_symbol_editor)" + "\n\n"
-            )  # Eeschema starter code
+        # start symbol
+        start_def = tmpl["start_def"].replace("comp_name", self.modelname)
+        symbol_block = []
+        symbol_block.append(start_def)
+        symbol_block.append(tmpl["U_field"])
 
-        sym_file.write(
-            self.template["start_def"] + "\n" + self.template["U_field"] + "\n"
-        )
+        # component name field
+        comp_field = tmpl["comp_name_field"].replace("comp_name", self.modelname)
+        symbol_block.append(comp_field)
 
-        line3 = self.template["comp_name_field"]
-        line3 = line3.split()
-        line3 = [w.replace('comp_name', self.modelname) for w in line3]
-        self.template["comp_name_field"] = ' '.join(line3)
+        # blank fields
+        blank_1 = tmpl["blank_field"][0].replace("blank_quotes", '""')
+        blank_2 = tmpl["blank_field"][1].replace("blank_quotes", '""')
+        symbol_block.append(blank_1)
+        symbol_block.append(blank_2)
 
-        sym_file.write(self.template["comp_name_field"] + "\n")
+        # -------------------------------
+        # 4. Draw block
+        # -------------------------------
+        draw_pos = tmpl["draw_pos"].replace(
+            "comp_name", f"{self.modelname}_0_1"
+        ).split()
 
-        line4 = self.template["blank_field"]
-        line4_1 = line4[0]
-        line4_2 = line4[1]
-        line4_1 = line4_1.split()
-        line4_1 = [w.replace('blank_quotes', '""') for w in line4_1]
-        line4_2 = line4_2.split()
-        line4_2 = [w.replace('blank_quotes', '""') for w in line4_2]
-        line4[0] = ' '.join(line4_1)
-        line4[1] = ' '.join(line4_2)
-        self.template["blank_qoutes"] = line4
-
-        sym_file.write(line4[0] + "\n" + line4[1] + "\n")
-
-        draw_pos = self.template["draw_pos"]
-        draw_pos = draw_pos.split()
-
-        draw_pos = \
-            [w.replace('comp_name', f"{self.modelname}_0_1") for w in draw_pos]
-        draw_pos[8] = str(
-            float(draw_pos[8]) + float(self.findBlockSize() * self.inc_size)
+        # Body width (7) and height (8) are snapped too, so the body edges land
+        # on the grid and the pin roots meet them exactly instead of overshoot-
+        # ing the outline by a fraction of a mm.
+        draw_pos[7] = snap(draw_pos[7])
+        draw_pos[8] = snap(
+            float(draw_pos[8]) + self.findBlockSize() * self.inc_size
         )
         draw_pos_rec = draw_pos[8]
 
-        self.template["draw_pos"] = ' '.join(draw_pos)
-
-        sym_file.write(
-            self.template["draw_pos"] + "\n" + self.template["start_draw"] +
-            " \"" + f"{self.modelname}_1_1\"" + "\n"
+        symbol_block.append(" ".join(draw_pos))
+        symbol_block.append(
+            tmpl["start_draw"] + f' "{self.modelname}_1_1"'
         )
 
-        input_port = self.template["input_port"]
-        input_port = input_port.split()
-        output_port = self.template["output_port"]
-        output_port = output_port.split()
-        inputs = self.portInfo[0: self.input_length]
-        outputs = self.portInfo[self.input_length:]
+        # -------------------------------
+        # 5. Ports
+        # -------------------------------
+        input_port = tmpl["input_port"].split()
+        output_port = tmpl["output_port"].split()
+        input_port[3] = snap(float(input_port[3]))
+        output_port[3] = snap(float(output_port[3]))
 
-        inputs = self.char_sum(inputs)
-        outputs = self.char_sum(outputs)
-
+        inputs = self.char_sum(self.portInfo[:self.input_length])
+        outputs = self.char_sum(self.portInfo[self.input_length:])
         total = inputs + outputs
 
-        port_list = []
-
-        # Set input & output port
         input_port[4] = draw_pos_rec
         output_port[4] = draw_pos_rec
 
         for i in range(total):
-            if (i < inputs):
-                input_port[9] = f"\"in{str(i + 1)}\""
-                input_port[13] = f"\"{str(i + 1)}\""
-                input_port[4] = \
-                    str(float(input_port[4]) - float(self.dist_port))
-                input_list = ' '.join(input_port)
-                port_list.append(input_list)
-
+            if i < inputs:
+                input_port[9] = f"\"in{i+1}\""
+                input_port[13] = f"\"{i+1}\""
+                input_port[4] = snap(float(input_port[4]) - self.dist_port)
+                symbol_block.append(" ".join(input_port))
             else:
-                output_port[9] = f"\"out{str(i - inputs + 1)}\""
-                output_port[13] = f"\"{str(i + 1)}\""
-                output_port[4] = \
-                    str(float(output_port[4]) - float(self.dist_port))
-                output_list = ' '.join(output_port)
-                port_list.append(output_list)
+                output_port[9] = f"\"out{i-inputs+1}\""
+                output_port[13] = f"\"{i+1}\""
+                output_port[4] = snap(float(output_port[4]) - self.dist_port)
+                symbol_block.append(" ".join(output_port))
 
-        for ports in port_list:
-            sym_file.write(ports + "\n")
-        sym_file.write(
-            self.template["end_draw"] + "\n\n" + ")"
-        )
-        sym_file.close()
-        os.chdir(cwd)
+        # end draw + end symbol
+        # end_draw is "))" which closes both (symbol "<name>_1_1" and
+        # the outer (symbol "<name>" — no additional ")" needed.
+        symbol_block.append(tmpl["end_draw"])
 
-        print('Leaving directory, ', self.lib_loc)
+        # -------------------------------
+        # 6. Commit to library (idempotent + atomic)
+        # -------------------------------
+        # Assemble this model's block as one balanced s-expression and hand it
+        # to the shared writer, which replaces any existing block of the same
+        # name and re-serializes a valid, balanced file via a temp file +
+        # os.replace. No raw byte/line surgery and no CWD change, so repeated
+        # add/overwrite/remove can never glue blocks, leave residue, or corrupt
+        # the shared library -- and overwriting 1000x leaves exactly one block.
+        block = "\n".join(symbol_block).strip()
+        if _balanced_end(block, 0) != len(block):
+            raise ValueError(
+                "Refusing to write malformed symbol block for '" +
+                str(self.modelname) + "': not a single balanced s-expression")
+        parts = _read_parts(self.kicad_nghdl_sym)
+        parts[self.modelname] = block
+        _write_lib(self.kicad_nghdl_sym, parts)
+
+        # eSim_Nghdl moved out of ${KICAD6_SYMBOL_DIR}; point the user's
+        # sym-lib-table(s) at the ~/.esim path (best-effort, non-blocking).
+        ensure_lib_registered(
+            "eSim_Nghdl", self.kicad_nghdl_sym,
+            descr="eSim NGHDL (GHDL co-simulation) symbols")
+
         QtWidgets.QMessageBox.information(
-            self.parent, "Symbol Added",
-            '''Symbol details for this model is added to the \'''' +
-            '''<b>eSim_Nghdl.kicad_sym</b>\' in the KiCad shared directory.''',
-            QtWidgets.QMessageBox.Ok
+            self.parent,
+            "Symbol Added",
+            (
+                "Symbol details for this model were added to "
+                "<b>eSim_Nghdl.kicad_sym</b> successfully."
+            ),
+            QtWidgets.QMessageBox.StandardButton.Ok
         )
+
 
 
 class PortInfo:

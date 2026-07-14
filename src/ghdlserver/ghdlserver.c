@@ -49,6 +49,12 @@
     #include <netinet/in.h>
     #include <netdb.h>
     #include <syslog.h>
+#elif __APPLE__
+    #include <sys/socket.h>
+    #include <arpa/inet.h>
+    #include <netinet/in.h>
+    #include <netdb.h>
+    #include <syslog.h>
 #elif _WIN32
     #include <ws2tcpip.h>
     #include <winsock2.h>
@@ -76,8 +82,8 @@ static int pid_file_created; // 10.Mar.2017 - RM
 void Vhpi_Exit(int sig);
 
 struct my_struct {
-    char val[1024];                  
-    char key[1024];       
+    char val[VHPI_MAX_STRING_LENGTH];
+    char key[VHPI_MAX_STRING_LENGTH];
     UT_hash_handle hh;    //Makes this structure hashable.
 };
 
@@ -198,7 +204,8 @@ static int create_server(int port_number, char my_ip[], int max_connections)
 
 	memset(&serv_addr, 0, sizeof(serv_addr));
 	serv_addr.sin_family = AF_INET;
-	serv_addr.sin_addr.s_addr = inet_addr(my_ip); // 26.Sept.2019 - RP - Bind to specific IP only
+    serv_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+	// serv_addr.sin_addr.s_addr = inet_addr(my_ip); // 26.Sept.2019 - RP - Bind to specific IP only
 	serv_addr.sin_port = htons(port_number);
 
 	if (bind(sockfd, (struct sockaddr *) &serv_addr, sizeof(serv_addr)) < 0)
@@ -443,8 +450,12 @@ void Vhpi_Initialize(int sock_port, char sock_ip[])
 void Vhpi_Set_Port_Value(char *port_name, char *port_value, int port_width)
 {
 	s = (struct my_struct *) malloc(sizeof(struct my_struct));
-	strncpy(s->key, port_name, 64);
-	strncpy(s->val, port_value, 64);
+	// snprintf, not strncpy: strncpy leaves the destination unterminated when
+	// the source fills it, and both fields are read back as C strings (uthash
+	// hashes key with strlen). The 64 these were bounded by was well under the
+	// 1024 a VhpiString can carry, silently clipping wide ports.
+	snprintf(s->key, sizeof(s->key), "%s", port_name);
+	snprintf(s->val, sizeof(s->val), "%s", port_value);
 	HASH_ADD_STR(users, key, s);
 }
 
@@ -454,7 +465,11 @@ void Vhpi_Get_Port_Value(char *port_name, char *port_value, int port_width)
 	HASH_FIND_STR(users, port_name, s);
 	if (s)
 	{
-		snprintf(port_value, sizeof(port_value), "%s", s->val);
+		// port_value is a pointer, so sizeof(port_value) was 8 -- every value
+		// handed back to the testbench got clipped to 7 chars + NUL. Values are
+		// one character per bit, so every port at least 8 bits wide came back
+		// corrupt. Bound by the VhpiString the testbench actually passes.
+		snprintf(port_value, VHPI_MAX_STRING_LENGTH, "%s", s->val);
 		HASH_DEL(users, s);
 		free(s);
 		s = NULL;

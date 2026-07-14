@@ -1,1 +1,7 @@
 *.pyc
+
+# tarball-regeneration work files (windows/make_tarball.sh)
+windows/ngspice-45.2.tar.gz
+windows/nghdl35.tar.xz
+windows/nghdl35/
+windows/tarball_stage/

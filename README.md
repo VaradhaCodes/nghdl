@@ -11,6 +11,14 @@ Ngspice Ghdl Interfacing Documentation
 
 It contains all the documentation for Ngspice and GHDL related work.
 
+> **Windows port (this branch):** the simulator source tarball is rebased
+> onto **ngspice-45.2** (mixed Verilog co-simulation via `d_cosim`/`ivlng`
+> needs ngspice ≥ 42) and the sources compile cleanly under MinGW/MSYS2.
+> See [`windows/README.md`](windows/README.md) for what changed, how the
+> tarball is regenerated reproducibly, and how the
+> [eSim Windows installer](https://github.com/VaradhaCodes/eSim) ships the
+> whole toolchain prebuilt.
+
 
 ## How is Ngspice interfaced with GHDL?
 Ngspice supports mixed-signal simulation. It can simulate both digital and analog components.
