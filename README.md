@@ -46,14 +46,34 @@ GHDL's foreign language interface is used for this inter-process communication.
 
 
 ## Pre-requisites
-* [GHDL (LLVM - v0.37)](http://ghdl.free.fr/)
-* [Verilator (v4.210)](https://www.veripool.org/verilator/)
-* [Ngspice (v35+)](https://ngspice.sourceforge.io/)
+* [GHDL](https://github.com/ghdl/ghdl) — **llvm or gcc backend**, never mcode:
+  nghdl links its VHDL socket server with `ghdl -e -Wl,...`, which mcode
+  rejects. See
+  [`install-nghdl-scripts/GHDL-BACKEND-26.04.md`](install-nghdl-scripts/GHDL-BACKEND-26.04.md).
+* [Verilator](https://www.veripool.org/verilator/) v5+ (for Verilog models)
+* [Icarus Verilog](https://steveicarus.github.io/iverilog/) built with
+  `--enable-libvvp` (only for `d_cosim`; apt's build ships no libvvp)
+* [Ngspice](https://ngspice.sourceforge.io/) — not needed separately: the
+  `nghdl-simulator` build in this repo *is* ngspice 45.2 with the nghdl delta
+
+`install-nghdl.sh` installs all of these.
 
 
 ## How to install?
 This module is made available with eSim (Electronic Circuit Simulation). 
 Refer https://esim.fossee.in/ for more information.
+
+On Ubuntu (24.04 / 25.x / 26.04) it also installs on its own, without eSim:
+
+```sh
+bash install-nghdl.sh --install      # nghdl-simulator + GHDL, Verilator, Icarus
+bash install-nghdl.sh --uninstall
+```
+
+One script covers every supported release (it detects the version itself), and
+it applies everything under [`patches/ngspice/`](patches/ngspice/README.md) to
+the simulator source before building — currently the `d_cosim` operating-point
+fix, without which a co-simulated block reads all-zero at t=0.
 
 
 ## How to use the Examples provided with NGHDL?
