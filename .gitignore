@@ -1,4 +1,8 @@
 *.pyc
+__pycache__/
+
+# macOS Finder droppings (a vendored copy of this tree once carried three)
+.DS_Store
 
 # tarball-regeneration work files (windows/make_tarball.sh)
 windows/ngspice-45.2.tar.gz
